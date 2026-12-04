@@ -35,6 +35,21 @@ namespace MotionMatching.Core
     {
         public int CurrentClip;
         public float CurrentTime, ContinuationWindow, SwitchPenalty;
+        /// <summary>Exclude explicitly authored turn clips from general locomotion matching.</summary>
+        public bool ExcludeTurnClips;
+        public bool Allows(MotionDatabaseData data, int row)
+        {
+            if (!ExcludeTurnClips) return true;
+            int low = 0, high = data.Clips.Length - 1;
+            while (low < high)
+            {
+                int mid = (low + high + 1) >> 1;
+                if (row >= data.Clips[mid].FrameOffset) low = mid;
+                else high = mid - 1;
+            }
+            string tag = data.Clips[low].Tag;
+            return tag == null || tag.IndexOf("turn_", StringComparison.OrdinalIgnoreCase) < 0;
+        }
         public double Penalty(MotionDatabaseData data, int row)
         {
             if (SwitchPenalty == 0 || CurrentClip < 0 || CurrentClip >= data.Clips.Length) return 0;
@@ -73,7 +88,7 @@ namespace MotionMatching.Core
             int best = -1; double bestCost = double.PositiveInfinity;
             for (int row = 0; row < data.FrameCount; row++)
             {
-                if (!data.ValidFrames[row]) continue;
+                if (!data.ValidFrames[row] || !context.Allows(data, row)) continue;
                 double cost = Cost(data, row, rawQuery, weights, null) + context.Penalty(data, row);
                 if (cost < bestCost || (cost == bestCost && row < best)) { best = row; bestCost = cost; }
             }
@@ -162,8 +177,11 @@ namespace MotionMatching.Core
             int near = delta <= 0 ? node.Left : node.Right, far = delta <= 0 ? node.Right : node.Left;
             NodesVisited++;
             Search(near, query, raw, context, ref best, ref bestCost);
-            double cost = BruteForceMotionSearch.Cost(data, node.Row, raw, weights, null) + context.Penalty(data, node.Row);
-            if (cost < bestCost || (cost == bestCost && (best < 0 || node.Row < best))) { best = node.Row; bestCost = cost; }
+            if (context.Allows(data, node.Row))
+            {
+                double cost = BruteForceMotionSearch.Cost(data, node.Row, raw, weights, null) + context.Penalty(data, node.Row);
+                if (cost < bestCost || (cost == bestCost && (best < 0 || node.Row < best))) { best = node.Row; bestCost = cost; }
+            }
             // Coordinates are stored as float32 while costs accumulate in double; a tiny
             // conservative margin prevents rounding from pruning an equal-cost lower row.
             if (delta * delta <= bestCost + Math.Max(1e-7, Math.Abs(bestCost) * 1e-7)) Search(far, query, raw, context, ref best, ref bestCost);
