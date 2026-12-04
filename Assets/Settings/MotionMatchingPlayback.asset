@@ -12,9 +12,22 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 96a1fd4d069ae2e4a942c7cef6f459cf, type: 3}
   m_Name: MotionMatchingPlayback
   m_EditorClassIdentifier: MotionMatching.Runtime::MotionMatching.Runtime.MotionMatchingSettings
+  UseLowSpeedAuthoredTurns: 1
+  LowSpeedTurnMaximumSpeed: 1.5
+  LowSpeedTurnMinimumAngle: 60
+  LowSpeedTurn180Angle: 135
   WalkMetersPerSecond: 1.6
   RunMetersPerSecond: 5.5
   AccelerationMetersPerSecondSquared: 12
+  ReversalMinimumSpeed: 3
+  ReversalMinimumAngleDegrees: 150
+  WideTurnAngleDegrees: 45
+  LowSpeedPivotAngleDegrees: 135
+  ReversalBrakingMetersPerSecondSquared: 18
+  ReversalAccelerationMetersPerSecondSquared: 10
+  ReversalRedirectSpeed: 1.5
+  ReversalBrakeYawFraction: 0.5
+  ReversalTurnRadiansPerSecond: 1.57
   TurnRadiansPerSecond: 1.57
   SearchIntervalSeconds: 0.1
   BlendSeconds: 0.15

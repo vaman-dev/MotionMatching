@@ -19,13 +19,15 @@ namespace MotionMatching.Runtime
         private PlayableGraph _graph;
         private AnimationMixerPlayable _rootMixer;
         private AnimationMixerPlayable _clipMixer;
-        private readonly AnimationClipPlayable[] _clips = new AnimationClipPlayable[2];
-        private readonly AnimationScriptPlayable[] _rootReaders = new AnimationScriptPlayable[2];
+        private readonly AnimationClipPlayable[] _clips = new AnimationClipPlayable[3];
+        private readonly AnimationScriptPlayable[] _rootReaders = new AnimationScriptPlayable[3];
         private NativeArray<MotionRootSample> _rootSamples;
         private MotionInertializer _inertializer;
         private readonly MotionMatchingSettings _settings;
         private int _activeSlot = -1;
         private int _outgoingSlot = -1;
+        private int _secondOutgoingSlot = -1;
+        private float _outgoingWeight, _secondOutgoingWeight;
         private float _blendElapsedSeconds;
         private float _blendDurationSeconds;
         private bool _disposed;
@@ -34,6 +36,8 @@ namespace MotionMatching.Runtime
         public bool IsMatching { get; private set; }
         public double CurrentTimeSeconds => _activeSlot >= 0 && _clips[_activeSlot].IsValid() ? _clips[_activeSlot].GetTime() : 0;
         public bool IsBlending => _outgoingSlot >= 0;
+        public int DeferredTransitions { get; private set; }
+        public float BlendProgress => _outgoingSlot < 0 ? 1f : Mathf.Clamp01(_blendElapsedSeconds / _blendDurationSeconds);
         public int SeekCount { get; private set; }
         public float ActiveWeight => _activeSlot >= 0 ? _clipMixer.GetInputWeight(_activeSlot) : 0;
         public PlayableGraph Graph => _graph;
@@ -94,8 +98,8 @@ namespace MotionMatching.Runtime
                 _graph = PlayableGraph.Create("Motion Matching Playback");
                 _graph.SetTimeUpdateMode(DirectorUpdateMode.GameTime);
                 _rootMixer = AnimationMixerPlayable.Create(_graph, 2);
-                _clipMixer = AnimationMixerPlayable.Create(_graph, 2);
-                _rootSamples = new NativeArray<MotionRootSample>(2, Allocator.Persistent);
+                _clipMixer = AnimationMixerPlayable.Create(_graph, 3);
+                _rootSamples = new NativeArray<MotionRootSample>(3, Allocator.Persistent);
                 // Traverse both branches, including the zero-weight action controller.
                 _rootMixer.SetTraversalMode(PlayableTraversalMode.Mix);
                 _clipMixer.SetTraversalMode(PlayableTraversalMode.Mix);
@@ -149,9 +153,10 @@ namespace MotionMatching.Runtime
         /// <summary>
         /// Selects a source clip at seconds from its start. Loop must match the clip's
         /// imported loop flag; native clip looping preserves continuous root motion.
-        /// An interrupted blend retains its heavier slot as the new outgoing pose.
+        /// An interrupted blend retains both contributing sources. A further switch
+        /// waits until the bounded three-slot blend has a free slot.
         /// </summary>
-        public void Play(AnimationClip clip, float timeSeconds, bool loop, float blendSeconds)
+        public bool Play(AnimationClip clip, float timeSeconds, bool loop, float blendSeconds)
         {
             ThrowIfDisposed();
             if (clip == null) throw new ArgumentNullException(nameof(clip));
@@ -163,16 +168,30 @@ namespace MotionMatching.Runtime
                 throw new ArgumentOutOfRangeException(nameof(timeSeconds));
             if (!IsFinite(blendSeconds) || blendSeconds < 0f)
                 throw new ArgumentOutOfRangeException(nameof(blendSeconds));
+            int outgoing = -1, secondOutgoing = -1, incoming = -1;
+            float outgoingWeight = 0f, secondOutgoingWeight = 0f;
+            for (int slot = 0; slot < _clips.Length; slot++)
+            {
+                if (!_clips[slot].IsValid()) { if (incoming < 0) incoming = slot; continue; }
+                float weight = _clipMixer.GetInputWeight(slot);
+                if (weight <= 1e-6f) { DestroySlot(slot); if (incoming < 0) incoming = slot; continue; }
+                if (outgoing < 0) { outgoing = slot; outgoingWeight = weight; }
+                else if (secondOutgoing < 0) { secondOutgoing = slot; secondOutgoingWeight = weight; }
+                else
+                {
+                    // All three poses contribute. Never replace one mid-frame.
+                    DeferredTransitions++;
+                    return false;
+                }
+            }
+            if (incoming < 0)
+            {
+                DeferredTransitions++;
+                return false;
+            }
             bool inertialize = _settings != null && _settings.InertializationEnabled && _inertializer != null;
             _inertializer?.Configure(inertialize, _settings.PoseOffsetHalfLife, _settings.RotationOffsetHalfLife);
             if (inertialize) { _inertializer.Begin(clip, timeSeconds); blendSeconds = 0; }
-
-            // With two slots an interrupted blend cannot retain all three source poses.
-            int outgoing = _activeSlot;
-            if (_outgoingSlot >= 0 && _clipMixer.GetInputWeight(_outgoingSlot) > _clipMixer.GetInputWeight(_activeSlot))
-                outgoing = _outgoingSlot;
-            int incoming = outgoing < 0 ? 0 : 1 - outgoing;
-            DestroySlot(incoming);
             var playable = AnimationClipPlayable.Create(_graph, clip);
             playable.SetApplyFootIK(false);
             playable.SetApplyPlayableIK(false);
@@ -190,6 +209,9 @@ namespace MotionMatching.Runtime
             _graph.Connect(reader, 0, _clipMixer, incoming);
             _activeSlot = incoming;
             _outgoingSlot = outgoing;
+            _secondOutgoingSlot = secondOutgoing;
+            _outgoingWeight = outgoingWeight;
+            _secondOutgoingWeight = secondOutgoingWeight;
             _blendElapsedSeconds = 0f;
             _blendDurationSeconds = blendSeconds;
             SeekCount++;
@@ -201,9 +223,11 @@ namespace MotionMatching.Runtime
             }
             else
             {
-                _clipMixer.SetInputWeight(outgoing, 1f);
+                _clipMixer.SetInputWeight(outgoing, outgoingWeight);
+                if (secondOutgoing >= 0) _clipMixer.SetInputWeight(secondOutgoing, secondOutgoingWeight);
                 _clipMixer.SetInputWeight(incoming, 0f);
             }
+            return true;
         }
 
         /// <summary>Switches the root output between matching and the live action controller.</summary>
@@ -230,10 +254,13 @@ namespace MotionMatching.Runtime
             _inertializer?.Configure(IsMatching && _settings.InertializationEnabled, _settings.PoseOffsetHalfLife, _settings.RotationOffsetHalfLife);
             if (_outgoingSlot < 0) return;
             _blendElapsedSeconds += deltaTimeSeconds;
-            float weight = Mathf.Clamp01(_blendElapsedSeconds / _blendDurationSeconds);
+            float progress = BlendProgress;
+            float weight = progress;
             _clipMixer.SetInputWeight(_activeSlot, weight);
-            _clipMixer.SetInputWeight(_outgoingSlot, 1f - weight);
-            if (weight >= 1f) FinishBlend();
+            _clipMixer.SetInputWeight(_outgoingSlot, _outgoingWeight * (1f - weight));
+            if (_secondOutgoingSlot >= 0)
+                _clipMixer.SetInputWeight(_secondOutgoingSlot, _secondOutgoingWeight * (1f - weight));
+            if (progress >= 1f) FinishBlend();
         }
 
         /// <summary>Compatibility for probes: correctly seeded clips no longer discard seek-frame travel.</summary>
@@ -245,7 +272,7 @@ namespace MotionMatching.Runtime
             ThrowIfDisposed();
             if (!IsFinite(deltaSeconds) || deltaSeconds < 0) throw new ArgumentOutOfRangeException(nameof(deltaSeconds));
             position = Vector3.zero; Vector3 angular = Vector3.zero; float sum = 0;
-            for (int slot = 0; slot < 2; slot++)
+            for (int slot = 0; slot < _clips.Length; slot++)
             {
                 if (!_clips[slot].IsValid()) continue;
                 float weight = _clipMixer.GetInputWeight(slot);
@@ -351,7 +378,10 @@ namespace MotionMatching.Runtime
         private void FinishBlend()
         {
             if (_outgoingSlot >= 0) DestroySlot(_outgoingSlot);
+            if (_secondOutgoingSlot >= 0) DestroySlot(_secondOutgoingSlot);
             _outgoingSlot = -1;
+            _secondOutgoingSlot = -1;
+            _outgoingWeight = _secondOutgoingWeight = 0f;
         }
 
         private void DestroySlot(int slot)

@@ -429,11 +429,12 @@ public class PlayerController : MonoBehaviour
         // Authored root yaw and the retained Jump/Dive Roll policy are separate.
         if (CurrentStateId == PlayerStateId.Locomotion &&
             MotionMatching != null && MotionMatching.IsReady &&
-            !MotionMatching.Settings.ApplyRootYaw)
+            !MotionMatching.OwnsGroundedYaw)
         {
+            targetRotation = Quaternion.LookRotation(MotionMatching.FacingTargetDirection);
             transform.rotation = Quaternion.RotateTowards(
                 transform.rotation, targetRotation,
-                MotionMatching.Settings.TurnRadiansPerSecond * Mathf.Rad2Deg * Time.deltaTime);
+                MotionMatching.CurrentTurnRadiansPerSecond * Mathf.Rad2Deg * Time.deltaTime);
             return;
         }
 

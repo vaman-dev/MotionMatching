@@ -13,6 +13,24 @@ namespace MotionMatching.Runtime
         [Min(0)] public float SprintMetersPerSecond = 5.5f;
         [Min(0)] public float JogMetersPerSecond = 3.3f;
         [Min(0)] public float AccelerationMetersPerSecondSquared = 12f;
+        [Header("Sprint direction changes")]
+        [Tooltip("Play validated, authored non-looping turn clips for low-speed pivots. High-speed sprint reversals use the momentum-aware trajectory fallback.")]
+        public bool UseLowSpeedAuthoredTurns = true;
+        [Min(0)] public float LowSpeedTurnMaximumSpeed = 1.5f;
+        [Range(0, 180)] public float LowSpeedTurnMinimumAngle = 60f;
+        [Range(0, 180)] public float LowSpeedTurn180Angle = 135f;
+        [Tooltip("A sprint reversal starts only above this collision-resolved planar speed.")]
+        [Min(0)] public float ReversalMinimumSpeed = 3f;
+        [Range(0, 180)] public float ReversalMinimumAngleDegrees = 150f;
+        [Range(0, 180)] public float WideTurnAngleDegrees = 45f;
+        [Range(0, 180)] public float LowSpeedPivotAngleDegrees = 135f;
+        [Min(0)] public float ReversalBrakingMetersPerSecondSquared = 18f;
+        [Min(0)] public float ReversalAccelerationMetersPerSecondSquared = 10f;
+        [Tooltip("Predicted speed at which the braking arc begins redirecting toward the new input.")]
+        [Min(0)] public float ReversalRedirectSpeed = 1.5f;
+        [Range(0, 1)] public float ReversalBrakeYawFraction = .5f;
+        [Tooltip("Input-owned yaw cap during a reversal; keep aligned with available authored turning motion.")]
+        [Min(0)] public float ReversalTurnRadiansPerSecond = 1.57f;
         [Tooltip("Maximum grounded input/trajectory turn rate when input owns yaw. Calibrate against the active clips' measured root yaw; the current Turn01 clips are about 90 degrees per second.")]
         [Min(0)] public float TurnRadiansPerSecond = 1.57f;
         [Min(.01f)] public float SearchIntervalSeconds = .1f;
